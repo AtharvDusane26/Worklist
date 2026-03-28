@@ -1,0 +1,186 @@
+﻿@page "/"
+@using Services
+@inject HttpClient Http
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+<h3>Worklist</h3>
+
+<button class="btn btn-primary mb-3" @onclick="ImportPatient">
+    Import Patient
+</button>
+<button class="btn btn-primary mb-3" @onclick="LoadStudies">
+   Refresh
+</button>
+@if (!string.IsNullOrEmpty(ErrorMessage))
+{
+    <div class="alert alert-danger">
+        @ErrorMessage
+    </div>
+}
+@if (_studies == null)
+{
+    <p>Loading studies...</p>
+}
+else if (!_studies.Any())
+{
+    <p>No studies found.</p>
+}
+else
+{
+    <table class="table table-hover table-bordered">
+        <thead>
+            <tr>
+                <th>Patient Name</th>
+                <th>Patient ID</th>
+                <th>Study Date</th>
+                <th>Modality</th>
+                <th>Description</th>
+                <th>Images</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var study in _studies)
+            {
+                <tr>
+                    <td>@study.PatientName</td>
+                    <td>@study.PatientId</td>
+                    <td>@study.StudyDate?.ToString("dd-MM-yyyy")</td>
+                    <td>@study.Modalities</td>
+                    <td>@study.StudyDescription</td>
+                    <td>@study.ImageCount</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<StudyView>? _studies;
+    private string ErrorMessage;
+    private string _userId;
+    protected override async Task OnInitializedAsync()
+    {
+        EventServices.Instance.OnImportCompleted += async (o, e) =>
+       {
+           Console.WriteLine("Import completed event received, reloading studies...");
+           await LoadStudies();
+           StateHasChanged();
+       };
+        await AutoLogin();
+        await LoadStudies();
+    }
+    private async Task AutoLogin()
+    {
+        try
+        {
+            string username = "worklist";
+            string token = "PACSAPI2026TEST";
+
+            var url = $"https://localhost:7160/api/dicom/login?username={username}&token={token}";
+            int maxAttempts = 3;
+
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                var response = await Http.PostAsync(url, null);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    var json = await response.Content.ReadAsStringAsync();
+
+                    if (!string.IsNullOrWhiteSpace(json))
+                    {
+                        try
+                        {
+                            dynamic result = Newtonsoft.Json.JsonConvert.DeserializeObject(json);
+
+                            string userId = result?.userId;
+
+                            if (!string.IsNullOrWhiteSpace(userId))
+                            {
+                                _userId = userId;
+                                return;
+                            }
+                        }
+                        catch
+                        {
+                            // Ignore JSON errors → retry
+                        }
+                    }
+                }
+
+                if (attempt < maxAttempts)
+                    await Task.Delay(1000);
+            }
+
+            // ❌ Blazor equivalent of MessageBox
+            ErrorMessage = "Login failed";
+
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Login error: {ex.Message}";
+        }
+    }
+
+    private async Task LoadStudies()
+    {
+        try
+        {
+
+            _studies = await Http.GetFromJsonAsync<List<StudyView>>($"api/dicom/studies?userId={_userId}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error: {ex.Message}");
+        }
+    }
+
+    private async Task ImportPatient()
+    {
+        var features = "width=800,height=600,top=200,left=300,resizable=no";
+        await JS.InvokeVoidAsync("open", "/import", "_blank", features);
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (!string.IsNullOrEmpty(_userId))
+        {
+            try
+            {
+                await Http.PostAsync(
+                    $"https://localhost:7160/api/dicom/logout?userId={_userId}",
+                    null);
+            }
+            catch
+            {
+                // swallow errors (avoid crash during dispose)
+            }
+        }
+    }
+
+    public class StudyView
+    {
+        public string PatientId { get; set; }
+        public string PatientName { get; set; }
+        public string PatientSex { get; set; }
+        public string PatientAge { get; set; }
+
+        public string StudyInstanceUid { get; set; }
+        public string StudyId { get; set; }
+
+        public DateTime? StudyDate { get; set; }
+        public DateTime? StudyTime { get; set; }
+
+        public string StudyDescription { get; set; }
+        public string AccessionNumber { get; set; }
+
+        public string ReferringPhysicianName { get; set; }
+        public string PerformingPhysician { get; set; }
+        public string InstitutionName { get; set; }
+
+        public int SeriesCount { get; set; }
+        public int ImageCount { get; set; }
+
+        public string Modalities { get; set; }
+        public string BodyPartExamined { get; set; }
+    }
+}

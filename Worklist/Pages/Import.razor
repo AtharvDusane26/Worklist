@@ -1,0 +1,199 @@
+﻿@page "/import"
+
+@using Microsoft.AspNetCore.Components.Forms
+@using Services
+@inject HttpClient Http
+@implements IAsyncDisposable
+
+<h3>Import DICOM Files</h3>
+
+<div class="mb-3">
+    <InputFile OnChange="HandleFiles" multiple />
+</div>
+
+@if (files.Count > 0)
+{
+    <p>@files.Count files selected</p>
+
+    <button class="btn btn-success"
+            @onclick="UploadFiles"
+            disabled="@isUploading">
+        Import
+    </button>
+}
+
+@if (!string.IsNullOrEmpty(ErrorMessage))
+{
+    <div class="alert alert-danger">
+        @ErrorMessage
+    </div>
+}
+
+@if (isUploading)
+{
+    <p>@StatusText</p>
+    <progress value="@Progress" max="100"></progress>
+}
+
+@code {
+    private List<IBrowserFile> files = new();
+    private bool isUploading = false;
+    private int uploadedCount = 0;
+    private string ErrorMessage;
+    private string _userId;
+
+    private int Progress = 0;
+    private string StatusText = "";
+
+    private void HandleFiles(InputFileChangeEventArgs e)
+    {
+        files = e.GetMultipleFiles(10000).ToList();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await AutoLogin();
+    }
+
+    private async Task AutoLogin()
+    {
+        try
+        {
+            string username = "import";
+            string token = "PACSAPI2026TEST";
+
+            var url = $"https://localhost:7160/api/dicom/login?username={username}&token={token}";
+            int maxAttempts = 3;
+
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                var response = await Http.PostAsync(url, null);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    var json = await response.Content.ReadAsStringAsync();
+
+                    if (!string.IsNullOrWhiteSpace(json))
+                    {
+                        dynamic result = Newtonsoft.Json.JsonConvert.DeserializeObject(json);
+                        string userId = result?.userId;
+
+                        if (!string.IsNullOrWhiteSpace(userId))
+                        {
+                            _userId = userId;
+                            return;
+                        }
+                    }
+                }
+
+                if (attempt < maxAttempts)
+                    await Task.Delay(1000);
+            }
+
+            ErrorMessage = "Login failed";
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Login error: {ex.Message}";
+        }
+    }
+
+    private async Task UploadFiles()
+    {
+        if (files == null || files.Count == 0)
+            return;
+
+        isUploading = true;
+        uploadedCount = 0;
+        Progress = 0;
+        StatusText = "Starting upload...";
+
+        int batchSize = 20;
+        int totalFiles = files.Count;
+
+        var batches = files
+            .Select((file, index) => new { file, index })
+            .GroupBy(x => x.index / batchSize)
+            .Select(g => g.Select(x => x.file).ToList())
+            .ToList();
+
+        try
+        {
+            foreach (var batch in batches)
+            {
+                using var content = new MultipartFormDataContent();
+
+                foreach (var file in batch)
+                {
+                    try
+                    {
+                        var stream = file.OpenReadStream(500 * 1024 * 1024); // 500MB limit
+
+                        var streamContent = new StreamContent(stream);
+
+                        var contentType = string.IsNullOrWhiteSpace(file.ContentType)
+                            ? "application/octet-stream"
+                            : file.ContentType;
+
+                        streamContent.Headers.ContentType =
+                            new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+
+                        content.Add(streamContent, "files", file.Name);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"File skipped: {file.Name} - {ex.Message}");
+                    }
+                }
+
+                var url = $"api/dicom/upload-multiple?userId={_userId}";
+                var response = await Http.PostAsync(url, content);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    throw new Exception("Batch upload failed");
+                }
+
+                uploadedCount += batch.Count;
+
+                double percent = (uploadedCount * 100.0) / totalFiles;
+
+                Progress = (int)percent;
+                StatusText = $"Uploading {uploadedCount}/{totalFiles} ({percent:0}%)";
+
+                StateHasChanged();
+            }
+
+            Progress = 100;
+            StatusText = "All files uploaded successfully ✅";
+
+            await EventServices.Instance.ImportCompleted(null, null);
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            isUploading = false;
+            StateHasChanged();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!string.IsNullOrEmpty(_userId))
+        {
+            try
+            {
+                await Http.PostAsync(
+                    $"https://localhost:7160/api/dicom/logout?userId={_userId}",
+                    null);
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+    }
+}
