@@ -9,7 +9,7 @@
     Import Patient
 </button>
 <button class="btn btn-primary mb-3" @onclick="LoadStudies">
-   Refresh
+    Refresh
 </button>
 @if (!string.IsNullOrEmpty(ErrorMessage))
 {
@@ -76,7 +76,7 @@ else
             string username = "worklist";
             string token = "PACSAPI2026TEST";
 
-            var url = $"https://localhost:7160/api/dicom/login?username={username}&token={token}";
+            var url = ApiHelper.GetLoginUrl(username);
             int maxAttempts = 3;
 
             for (int attempt = 1; attempt <= maxAttempts; attempt++)
@@ -126,8 +126,9 @@ else
     {
         try
         {
+            var url = ApiHelper.GetStudiesUrl(_userId);
+            _studies = await Http.GetFromJsonAsync<List<StudyView>>(url);
 
-            _studies = await Http.GetFromJsonAsync<List<StudyView>>($"api/dicom/studies?userId={_userId}");
         }
         catch (Exception ex)
         {
@@ -147,7 +148,7 @@ else
             try
             {
                 await Http.PostAsync(
-                    $"https://localhost:7160/api/dicom/logout?userId={_userId}",
+                    ApiHelper.GetLogoutUrl(_userId),
                     null);
             }
             catch

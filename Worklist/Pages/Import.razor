@@ -62,7 +62,7 @@
             string username = "import";
             string token = "PACSAPI2026TEST";
 
-            var url = $"https://localhost:7160/api/dicom/login?username={username}&token={token}";
+            var url = ApiHelper.GetLoginUrl(username);
             int maxAttempts = 3;
 
             for (int attempt = 1; attempt <= maxAttempts; attempt++)
@@ -146,7 +146,7 @@
                     }
                 }
 
-                var url = $"api/dicom/upload-multiple?userId={_userId}";
+                var url = $"{ApiHelper.UploadMultipleEndPoint}?userId={Uri.EscapeDataString(_userId)}";
                 var response = await Http.PostAsync(url, content);
 
                 if (!response.IsSuccessStatusCode)
@@ -187,8 +187,7 @@
             try
             {
                 await Http.PostAsync(
-                    $"https://localhost:7160/api/dicom/logout?userId={_userId}",
-                    null);
+                   ApiHelper.GetLogoutUrl(_userId),null);
             }
             catch
             {
